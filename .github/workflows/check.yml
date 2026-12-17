@@ -1,0 +1,56 @@
+
+name: ARCANO - Verificação automática
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verificar HTML e JavaScript
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import { spawnSync } from 'node:child_process';
+
+          const html = fs.readFileSync('index.html', 'utf8');
+          if (!/<!doctype html>/i.test(html)) throw new Error('DOCTYPE ausente');
+          if (!/<html\b/i.test(html)) throw new Error('HTML inválido');
+
+          const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+            .filter(([, attrs, body]) => !/\bsrc\s*=/i.test(attrs) && body.trim());
+
+          if (!scripts.length) throw new Error('Nenhum script encontrado');
+
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcano-'));
+          try {
+            scripts.forEach(([, , body], i) => {
+              const file = path.join(dir, `script-${i}.js`);
+              fs.writeFileSync(file, body);
+              const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+              if (result.status !== 0) {
+                console.error(result.stderr);
+                throw new Error(`Erro de sintaxe no script ${i + 1}`);
+              }
+            });
+          } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+          }
+
+          console.log(`ARCANO: ${scripts.length} scripts verificados com sucesso.`);
+          NODE
